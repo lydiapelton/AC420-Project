@@ -1688,13 +1688,13 @@ def theory_tab():
 # 13. APP SOURCE CODE + ATTRIBUTION TABS
 # =============================================================================
 GITHUB_REPO = "https://github.com/lydiapelton/AC420-Project"
-RAW_CODE_URLS = ["https://raw.githubusercontent.com/lydiapelton/AC420-Project/main/app.py",
-                 "https://raw.githubusercontent.com/lydiapelton/AC420-Project/master/app.py"]
+RAW_CODE_URLS = ["https://raw.githubusercontent.com/lydiapelton/AC420-Project/main/streamlit_app.py",
+                 "https://raw.githubusercontent.com/lydiapelton/AC420-Project/main/app.py"]
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_source_code():
-    """Read app.py straight from the GitHub repository; if that fails, read the running file."""
+    """Read streamlit_app.py straight from the GitHub repository; if that fails, read the running file."""
     for url in RAW_CODE_URLS:
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (AC420 class project)"})
