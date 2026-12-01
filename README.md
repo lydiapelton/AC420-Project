@@ -1,5 +1,4 @@
-# AC420-Project
-# Automated Financial Advisor (AC420 Project)
+# Automated Financial Advisor
 
 **Team:** Lydia Pelton & Sydney Pitts · Boston University, AC420 (Fall 2026)
 
