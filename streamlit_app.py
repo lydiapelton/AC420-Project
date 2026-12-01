@@ -12,10 +12,12 @@ HOW THE FILE IS ORGANIZED (read top to bottom)
   6. "Start" logic .......... age -> target beta -> pick stocks -> Capital Allocation Line
   7. "Improve" logic ........ analyze holdings -> recommended goals -> reweight + substitutes
   8. Display helpers ........ gauge, charts, plain-English explanations
-  9. Home page .............. what the app does, key terms, methods & assumptions
+  9. Home page .............. what the app does, which tab to use, key terms
  10. "Start from scratch" page
  11. "Improve my portfolio" page
- 12. App layout ............. the three tabs
+ 12. Theory & Help tab ...... every formula, assumption and data source, plus help
+ 13. Source code + attribution tabs
+ 14. App layout ............. the six tabs
 """
 
 import io
@@ -98,13 +100,13 @@ BAR_COLOR = "#2F6DB5"      # the blue bar on the Sharpe gauge = the portfolio's 
 # =============================================================================
 # 2. STOCK UNIVERSE  ticker: (company, sector, size group)
 # =============================================================================
-# The universe = every S&P 500 stock (downloaded from Wikipedia's list when the app
-# starts) + the 18 small & mid-size companies below. The S&P 500 is all large companies,
-# so the small/mid names give the Fama-French size tilt something to work with.
+# The universe = the S&P 1500: S&P 500 (large) + S&P MidCap 400 + S&P SmallCap 600,
+# downloaded from Wikipedia's lists when the app starts. Mid and small companies give the
+# Fama-French size tilt something to work with.
 SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 SP500_BACKUP_CSV = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
 
-# Backup list, used only if the S&P 500 list can't be downloaded (and for the small/mid names)
+# Backup list, used only if the S&P lists can't be downloaded
 BACKUP_UNIVERSE = {
     # ---- Large companies
     "DUK": ("Duke Energy", "Utilities", "Large"), "SO": ("Southern Co", "Utilities", "Large"),
@@ -162,39 +164,66 @@ BACKUP_UNIVERSE = {
 SMALL_MID = {t: v for t, v in BACKUP_UNIVERSE.items() if v[2] == "Small/Mid"}
 
 
-@st.cache_data(ttl=24 * 3600, show_spinner="Loading the list of S&P 500 companies...")
+# Wikipedia lists for the three S&P 1500 pieces: (url, index name, size group)
+SP_LISTS = [
+    ("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies", "S&P 500", "Large"),
+    ("https://en.wikipedia.org/wiki/List_of_S%26P_400_companies", "S&P MidCap 400", "Mid"),
+    ("https://en.wikipedia.org/wiki/List_of_S%26P_600_companies", "S&P SmallCap 600", "Small"),
+]
+
+
+def _read_wiki_table(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (AC420 class project)"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        table = pd.read_html(io.StringIO(r.read().decode("utf-8")))[0]
+    if not {"Symbol", "Security", "GICS Sector"} <= set(table.columns):
+        raise ValueError("unexpected table format")
+    return table
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner="Loading the list of S&P 1500 companies...")
 def load_universe():
-    """-> ({ticker: (company, GICS sector, size group)}, where the list came from).
-    1st choice: Wikipedia's S&P 500 table. 2nd: the GitHub 'datasets' copy of it.
-    Last resort: the backup list above."""
-    sp, source = None, None
-    try:
-        req = urllib.request.Request(SP500_URL, headers={"User-Agent": "Mozilla/5.0 (AC420 class project)"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            sp = pd.read_html(io.StringIO(r.read().decode("utf-8")))[0]
-        source = "Wikipedia, List of S&P 500 companies"
-    except Exception:
+    """-> ({ticker: (company, GICS sector, size group)}, where the list came from, short description).
+    The S&P 1500 = S&P 500 (large) + S&P MidCap 400 + S&P SmallCap 600, each read from Wikipedia.
+    If the S&P 500 list fails: GitHub 'datasets' copy, then the built-in backup list.
+    If the MidCap/SmallCap lists fail: the app keeps going with what it has, plus the 18 small/mid names above."""
+    universe, loaded = {}, []
+    for url, name, size in SP_LISTS:
         try:
-            sp = pd.read_csv(SP500_BACKUP_CSV)
-            source = "GitHub datasets/s-and-p-500-companies"
+            table = _read_wiki_table(url)
         except Exception:
-            sp = None
-
-    universe = {}
-    if sp is not None and {"Symbol", "Security", "GICS Sector"} <= set(sp.columns):
-        for _, r in sp.iterrows():
+            if name != "S&P 500":
+                continue
+            try:
+                table = pd.read_csv(SP500_BACKUP_CSV)
+            except Exception:
+                continue
+        added = 0
+        for _, r in table.iterrows():
             t = str(r["Symbol"]).strip().upper().replace(".", "-")   # BRK.B -> BRK-B (Yahoo format)
-            universe[t] = (str(r["Security"]), str(r["GICS Sector"]), "Large")
-    if len(universe) < 400:   # download failed or looked wrong -> use the backup list
+            if t and t != "NAN" and t not in universe:
+                universe[t] = (str(r["Security"]), str(r["GICS Sector"]), size)
+                added += 1
+        if added >= 0.75 * {"S&P 500": 500, "S&P MidCap 400": 400, "S&P SmallCap 600": 600}[name]:
+            loaded.append(name)
+
+    if "S&P 500" not in loaded:   # main list failed -> use the backup list
         universe = {t: v for t, v in BACKUP_UNIVERSE.items() if v[2] == "Large"}
-        source = "built-in backup list of 60 large companies (the S&P 500 list couldn't be downloaded)"
-    for t, v in SMALL_MID.items():
-        universe.setdefault(t, v)
-    return universe, source
+        loaded = []
+    if len(loaded) == 3:
+        desc = "the S&P 1500 (S&P 500 + S&P MidCap 400 + S&P SmallCap 600)"
+        source = "Wikipedia lists of S&P 500, S&P 400 and S&P 600 companies"
+    else:
+        for t, v in SMALL_MID.items():          # make sure small/mid companies are still covered
+            universe.setdefault(t, v)
+        base = " + ".join(loaded) if loaded else "a built-in list of 60 large companies"
+        desc = f"{base}, plus 18 small and mid-size companies"
+        source = ("Wikipedia (" + ", ".join(loaded) + ")") if loaded else "built-in backup list"
+    return universe, source, desc
 
 
-# Replaced with the full list when the app starts (section 12)
-UNIVERSE, UNIVERSE_SOURCE = dict(BACKUP_UNIVERSE), "built-in list"
+# Replaced with the full list when the app starts (section 14)
+UNIVERSE, UNIVERSE_SOURCE, UNIVERSE_DESC = dict(BACKUP_UNIVERSE), "built-in list", "a built-in list of stocks"
 
 # Example portfolio pre-filled in Tab 2 (tech-heavy, so the app has something to fix)
 EXAMPLE_HOLDINGS = [("AAPL", 3000.0), ("MSFT", 2500.0), ("NVDA", 2000.0), ("TSLA", 1500.0), ("JPM", 1000.0)]
@@ -217,8 +246,8 @@ def sector(t):
 # =============================================================================
 
 @st.cache_data(ttl=12 * 3600,
-               show_spinner="Downloading 11 years of prices for ~520 stocks from Yahoo Finance "
-                            "(about a minute the first time, then instant)...")
+               show_spinner="Downloading 11 years of prices for ~1,500 stocks from Yahoo Finance "
+                            "(2–3 minutes the first time, then fast)...")
 def download_prices(tickers):
     """Monthly adjusted closing prices (dividends and splits included), last 11 years.
     Index = calendar month, so it lines up with the Fama-French months.
@@ -329,7 +358,7 @@ def load_fama_french():
 # 4. MODELS: CAPM + FAMA-FRENCH REGRESSIONS, EXPECTED RETURNS, RISK
 # =============================================================================
 
-@st.cache_data(ttl=6 * 3600, show_spinner="Estimating CAPM and Fama-French models...")
+@st.cache_data(ttl=6 * 3600, max_entries=4, show_spinner="Estimating CAPM and Fama-French models...")
 def build_model(window_years, extra_tickers=()):
     """For every stock:
        CAPM regression:  R - RF = a + b*(Mkt-RF)                    -> alpha (a) and beta (b)
@@ -342,7 +371,7 @@ def build_model(window_years, extra_tickers=()):
                          f"{WRDS_FF_FILE} in the same folder as app.py."}
 
     # The universe is downloaded once and cached. Stocks a user types in that aren't in
-    # the universe are downloaded separately, so a new portfolio doesn't re-download ~520 stocks.
+    # the universe are downloaded separately, so a new portfolio doesn't re-download ~1,500 stocks.
     tickers = tuple(sorted(set(UNIVERSE) | set(extra_tickers)))
     prices = download_prices(tuple(sorted(UNIVERSE)))
     others = tuple(sorted(set(extra_tickers) - set(UNIVERSE)))
@@ -712,7 +741,7 @@ def recommended_settings(holdings, window, extra, allow_cash):
 
 
 def shortlist(stats, exclude, targets, k=SHORTLIST_SIZE):
-    """Quick first screen before the full search (testing all ~520 stocks would be slow):
+    """Quick first screen before the full search (testing all ~1,500 stocks would be slow):
     fit = stock Sharpe - 0.5 x (distance of the stock's beta, size and value from your goals).
     Keeps the k stocks with the best fit; each is then tested properly with the optimizer."""
     pool = stats.drop(index=[t for t in exclude if t in stats.index])
@@ -1022,8 +1051,8 @@ def home_page():
     st.caption("👆 Click a tab at the top of the page to get started.")
 
     st.markdown("#### How our recommendations work")
-    st.markdown("""
-1. **Measure risk.** For every **S&P 500 stock** (plus 18 small and mid-size companies) we run two regressions on monthly returns: **CAPM** (market risk, *beta*) and the **Fama-French 3-factor model** (market, size and value).
+    st.markdown(f"""
+1. **Measure risk.** For every stock in **{UNIVERSE_DESC}** we run two regressions on monthly returns: **CAPM** (market risk, *beta*) and the **Fama-French 3-factor model** (market, size and value).
 2. **Estimate returns.** Expected return = risk-free rate + each risk exposure × that factor's long-run reward.
 3. **Match your risk.** Your age and risk slider set a *target beta*. If you want less risk than the best stock portfolio, we add **T-bills** (beta 0).
 4. **Optimize.** We choose weights with the highest **Sharpe ratio** (return per unit of risk) at your risk level.
@@ -1039,61 +1068,14 @@ def home_page():
 - **Alpha (α):** return beyond what the model predicts. We show past alpha but don't use it to forecast.
 - **T-bills:** short-term U.S. government debt. Beta 0, earns the risk-free rate.
 """)
-    methods_section()
+    st.caption("📘 The formulas, data sources and assumptions are in the **Theory & Help** tab; "
+               "code sources and attribution are in **Code Sources & Attribution**.")
     st.caption("AC420 class project, not investment advice.")
 
 
 def month_label(period_str):
     """'2021-10' -> '10/2021'"""
     return pd.Period(period_str, "M").strftime("%m/%Y")
-
-
-def methods_section():
-    model = build_model(DEFAULT_WINDOW_YEARS)
-    if "error" in model:
-        st.error(model["error"])
-        return
-    p = model["prem"]
-    with st.expander("📘 Methods, data and assumptions"):
-        st.markdown(f"""
-**Data sources**
-| What | Source |
-|---|---|
-| Stock list | S&P 500 companies from {UNIVERSE_SOURCE}, plus 18 small/mid-size companies we added so the size factor has something to work with: **{len(model['stats'])} stocks** with enough price history |
-| Stock prices | Yahoo Finance via `yfinance`: monthly adjusted closes (include dividends and splits) |
-| Fama-French factors (Mkt-RF, SMB, HML, RF), used to train the models | {model['ff_source']} |
-| Current risk-free rate | {model['rf_source']}: **{model['rf']:.2%}** |
-| Estimation window | **Start from scratch:** {month_label(model['start'])}–{month_label(model['end'])} ({model['n_months']} months)<br>**Improve my portfolio:** option of 3, 5 or 10 years |
-
-**Models (linear regressions, one per stock, on monthly excess returns)**
-- **CAPM:** R − RF = α + β(Mkt−RF). β (the slope) is the stock's beta.
-- **Fama-French 3-factor:** R − RF = α + b(Mkt−RF) + s·SMB + h·HML.
-- **Expected returns:** CAPM: RF + β × market premium. Fama-French: RF + b × market premium + s × SMB premium + h × HML premium. We assume α = 0 going forward, because past α rarely repeats. Past α is shown, not used.
-- **Factor premiums** = average annual factor return since July 1963 (the start of Fama & French's 1993 sample): market **{p['MKT']:.2%}**, SMB **{p['SMB']:.2%}**, HML **{p['HML']:.2%}**.
-- **Risk:** covariance of monthly returns with **Ledoit-Wolf shrinkage** (reduces noise when there are many stocks and few months), × 12 to annualize. Volatility = √(w′Σw).
-- **Sharpe ratio** = (Fama-French expected return − RF) ÷ volatility. Market Sharpe for comparison: **{model['market_sharpe']:.2f}**.
-- **We pick stocks by *expected* Sharpe (from the risk model), not *past* Sharpe**, because a high past Sharpe ratio is typically unrelated to the future one.
-
-**T-bills**
-T-bills have beta 0 and earn the risk-free rate. Mixing the best (highest-Sharpe) stock portfolio with T-bills lowers risk in a straight line: portfolio beta = stock share × stock beta, and the Sharpe ratio stays the same. So when your target beta is below the best stock portfolio's beta, we hold that portfolio plus T-bills (at most {MAX_CASH:.0%} in T-bills). When your target is above it, we stay 100% in stocks at your target beta (no borrowing).
-
-**"Start from scratch" rules (our assumptions)**
-| Age | Beta range |
-|---|---|
-| under 30 | 0.90 – 1.50 |
-| 30–44 | 0.80 – 1.30 |
-| 45–59 | 0.60 – 1.10 |
-| 60+ | 0.40 – 0.90 |
-
-Based on the idea behind the "110 − age = % in stocks" rule and target-date funds: more years until you need the money = more risk you can recover from. The risk slider picks a point in the range.
-
-**"Improve my portfolio" rules**
-Recommended goals come from the **highest-Sharpe version of your current portfolio** (same stocks, plus T-bills if allowed, at today's beta). Position limits: ½ to 2× an equal share, capped at {MAX_POSITION_CAP:.0%} per company (the one-issuer limit for diversified mutual funds under U.S. tax rules). Optimizer: minimizes 50·(beta gap)² + 20·(size gap)² + 20·(value gap)² + 50·(Sharpe shortfall)² + 1·(weight changes)². Changes are made least-disruptive first: reweight (including new money) → add new stocks with new money, only if they clearly help → substitute the holding with the lowest expected stock Sharpe.
-
-**Limitations:** estimates come from past data and may not hold in the future. The universe is today's S&P 500 (plus 18 small/mid names): companies that survived and grew big enough to be in the index, so their past returns look better than a typical stock's (survivorship bias). Stocks without a full price history in the window (recent IPOs) are left out. Bonds aren't included, since CAPM and Fama-French are stock models. Taxes and trading costs are ignored.
-""", unsafe_allow_html=True)
-        if model["missing"]:
-            st.caption("Stocks in our list skipped for missing data: " + ", ".join(model["missing"]))
 
 
 # =============================================================================
@@ -1242,7 +1224,7 @@ def beginner_tab():
                      "6. **T-bills:** not needed. Your target beta is at or above the best stock portfolio's beta, so "
                      "you're 100% in stocks with the highest Sharpe ratio at your target beta.")
         st.markdown(f"""
-1. **Universe:** the S&P 500 plus 18 small and mid-size companies: {len(s)} U.S. stocks with enough price history.
+1. **Universe:** {UNIVERSE_DESC}: {len(s)} U.S. stocks with enough price history.
 2. **Your target beta:** because you are **{age}**, your beta range is **{floor:.2f}–{ceiling:.2f}**. Your risk tolerance was **{risk}/100**, so your target beta is **{target:.2f}**.
 3. **Candidate pool:** the **{len(pool)} stocks** (2 × {n}) whose beta is closest to {target:.2f}.
 4. **Pick {n}:** the {n} with the highest *expected* stock Sharpe ratio (Fama-French expected return above the risk-free rate ÷ the stock's volatility). **Shuffle** draws {n} at random from the pool instead.
@@ -1590,7 +1572,199 @@ We only add a new stock if that can't reach your goals.
 
 
 # =============================================================================
-# 12. APP LAYOUT
+# 12. THEORY & HELP TAB
+# =============================================================================
+
+def theory_tab():
+    """Tab: Theory & Help. Every model, formula and assumption the app uses, plus how to use it."""
+    st.subheader("Theory & Help")
+    model = build_model(DEFAULT_WINDOW_YEARS)
+    if "error" in model:
+        st.error(model["error"])
+        return
+    p = model["prem"]
+
+    st.markdown("### 1. CAPM regression (beta and alpha)")
+    st.write("For each stock we regress its monthly excess return on the market's excess return:")
+    st.latex(r"R_i - R_f = \alpha_i + \beta_i\,(R_m - R_f) + \varepsilon_i")
+    st.markdown("- **β (beta)** = the slope: how much the stock moves when the market moves 1%. "
+                "It measures systematic risk, which diversification can't remove.\n"
+                "- **α (alpha)** = the constant: average return beyond what CAPM predicts (× 12 = per year). "
+                "We show past alpha but assume α = 0 going forward, because past alpha rarely repeats.")
+
+    st.markdown("### 2. Fama-French 3-factor regression")
+    st.latex(r"R_i - R_f = \alpha_i + b_i\,(R_m - R_f) + s_i\,SMB + h_i\,HML + \varepsilon_i")
+    st.markdown("- **SMB** (Small Minus Big): return of small companies minus large ones. "
+                "s > 0 → the stock behaves like a small company.\n"
+                "- **HML** (High Minus Low book-to-market): return of value stocks minus growth stocks. "
+                "h > 0 → value style, h < 0 → growth style.")
+
+    st.markdown("### 3. Expected returns")
+    st.latex(r"E[R_i]_{CAPM} = R_f + \beta_i \times MRP")
+    st.latex(r"E[R_i]_{FF} = R_f + b_i \times MRP + s_i \times SMB_{prem} + h_i \times HML_{prem}")
+    st.markdown(f"Factor premiums = the average annual return of each factor since July 1963 (the start of Fama & "
+                f"French's 1993 sample): **market (MRP) {p['MKT']:.2%}**, **SMB {p['SMB']:.2%}**, "
+                f"**HML {p['HML']:.2%}**. Risk-free rate R_f today: **{model['rf']:.2%}** ({model['rf_source']}). "
+                "We use the Fama-French expected return to pick stocks and set weights, and show CAPM for comparison.")
+
+    st.markdown("### 4. Portfolio risk, return and the Sharpe ratio")
+    st.latex(r"\beta_p = \sum_i w_i\,\beta_i \qquad E[R_p] = \sum_i w_i\,E[R_i] \qquad "
+             r"\sigma_p = \sqrt{w^\top \Sigma\, w}")
+    st.latex(r"\text{Sharpe ratio} = \frac{E[R_p] - R_f}{\sigma_p}")
+    st.markdown("- **w** = portfolio weights, **Σ** = covariance matrix of monthly returns (× 12 to annualize), "
+                "estimated with **Ledoit-Wolf shrinkage**, which reduces noise when there are many stocks and few months.\n"
+                f"- The **market's Sharpe ratio** under the same assumptions is **{model['market_sharpe']:.2f}** "
+                "(the orange line on the gauges).\n"
+                "- We pick stocks by **expected** Sharpe (from the risk model), not **past** Sharpe, because a high "
+                "past Sharpe ratio is typically unrelated to the future one.")
+
+    st.markdown("### 5. Adding T-bills")
+    st.write("T-bills have β = 0 and earn the risk-free rate. Putting a share y in the best stock portfolio "
+             "and the rest (1 − y) in T-bills gives:")
+    st.latex(r"\beta_p = y\,\beta_s \qquad E[R_p] - R_f = y\,(E[R_s] - R_f) \qquad \sigma_p = y\,\sigma_s")
+    st.markdown("So risk falls in a straight line while the **Sharpe ratio stays the same**. When your target beta is "
+                f"below the best stock portfolio's beta, we use y = target ÷ stock beta (at most {MAX_CASH:.0%} in "
+                "T-bills). When your target is above it, we stay 100% in stocks at your target beta (no borrowing).")
+
+    st.markdown("### 6. How each tab decides")
+    st.markdown("**Start from scratch** (age bands are our assumption, based on the idea behind the "
+                "\"110 − age = % in stocks\" rule and target-date funds):")
+    st.markdown("""
+| Age | Beta range |
+|---|---|
+| under 30 | 0.90 – 1.50 |
+| 30–44 | 0.80 – 1.30 |
+| 45–59 | 0.60 – 1.10 |
+| 60+ | 0.40 – 0.90 |
+""")
+    st.markdown("1. The risk slider (0–100) picks your target beta inside your age range.\n"
+                "2. Candidate pool = the 2N stocks with beta closest to the target.\n"
+                "3. Keep the N with the highest expected stock Sharpe ratio (Shuffle draws N at random instead).\n"
+                "4. Optimizer: weights with the **highest Sharpe ratio** at your target beta, each stock between "
+                "½ and 2× an equal share of the stock portfolio, adding T-bills if needed (section 5).")
+    st.markdown("**Improve my portfolio**: the optimizer finds the smallest change to your weights that gets as close "
+                "as possible to all your goals:")
+    st.latex(r"\min_w\; 50(\beta_p-\beta^*)^2 + 20(s_p-s^*)^2 + 20(h_p-h^*)^2 "
+             r"+ 50\,\max(0,\ SR^* - SR_p)^2 + \sum_i (w_i - w_i^{now})^2")
+    st.markdown(f"(* = your goal). Changes are made least-disruptive first: **reweight** (including new money) → "
+                f"**add new stocks** with new money, only if they clearly help → **substitute** the holding with the "
+                f"lowest expected stock Sharpe. Recommended position limits: ½ to 2× an equal share, capped at "
+                f"{MAX_POSITION_CAP:.0%} per company (the one-issuer limit for diversified mutual funds under U.S. tax rules).")
+
+    st.markdown("### 7. Data")
+    st.markdown(f"""
+| What | Source |
+|---|---|
+| Fama-French factors (used to train the models) | {model['ff_source']} |
+| Stock list | {UNIVERSE_DESC}, from {UNIVERSE_SOURCE}: **{len(model['stats'])} stocks** with enough price history. Mid and small companies give the size factor something to work with |
+| Stock prices | Yahoo Finance via `yfinance`: monthly adjusted closes (include dividends and splits) |
+| Current risk-free rate | {model['rf_source']} |
+| Estimation window | **Start from scratch:** {month_label(model['start'])}–{month_label(model['end'])} ({model['n_months']} months)<br>**Improve my portfolio:** option of 3, 5 or 10 years |
+""", unsafe_allow_html=True)
+    if model["missing"]:
+        st.caption("Stocks skipped for missing data: " + ", ".join(model["missing"]))
+
+    st.markdown("### 8. Limitations")
+    st.markdown("- Estimates come from past data and may not hold in the future.\n"
+                f"- The universe is today's {UNIVERSE_DESC}: companies that survived and grew "
+                "big enough to be in the index, so their past returns look better than a typical stock's "
+                "(survivorship bias). Stocks without a full price history in the window (recent IPOs) are left out.\n"
+                "- Bonds aren't included, since CAPM and Fama-French are stock models.\n"
+                "- Taxes and trading costs are ignored.")
+
+    st.markdown("### 9. Help")
+    st.markdown("- **First load is slow** (about a minute): the app downloads 11 years of prices for ~1,500 stocks (2–3 minutes). "
+                "After that it's fast for 12 hours.\n"
+                "- **\"Couldn't download prices\"**: Yahoo Finance is temporarily blocking requests. Wait a minute and refresh.\n"
+                "- **Start from scratch:** set your details, then click **Generate my portfolio**. "
+                "**Shuffle** shows other stocks; **Back to best picks** returns to the top picks.\n"
+                "- **Improve my portfolio:** type tickers and dollar amounts (type **CASH** for money in T-bills or a "
+                "money market fund), click **Analyze my portfolio**, set your goals, then click **Update recommendations**.\n"
+                "- A stock is **left out** if Yahoo has no data for the ticker or it has less history than the window you chose.")
+    st.caption("AC420 class project, not investment advice.")
+
+
+# =============================================================================
+# 13. APP SOURCE CODE + ATTRIBUTION TABS
+# =============================================================================
+GITHUB_REPO = "https://github.com/lydiapelton/AC420-Project"
+RAW_CODE_URLS = ["https://raw.githubusercontent.com/lydiapelton/AC420-Project/main/app.py",
+                 "https://raw.githubusercontent.com/lydiapelton/AC420-Project/master/app.py"]
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_source_code():
+    """Read app.py straight from the GitHub repository; if that fails, read the running file."""
+    for url in RAW_CODE_URLS:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (AC420 class project)"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return r.read().decode("utf-8"), "read live from the GitHub repository"
+        except Exception:
+            continue
+    try:
+        with open(__file__, encoding="utf-8") as f:
+            return f.read(), "read from the running app (GitHub couldn't be reached)"
+    except Exception:
+        return "# Source code unavailable", "unavailable"
+
+
+def source_code_tab():
+    st.subheader("Full Application Source Code")
+    st.markdown(f"🔗 **GitHub Repository:** [{GITHUB_REPO}]({GITHUB_REPO})")
+    code, how = load_source_code()
+    st.info(f"Below is the Python code powering this app, {how}.")
+    st.code(code, language="python", line_numbers=True)
+
+
+def attribution_tab():
+    st.subheader("Code Sources, Libraries & Attribution")
+    st.write("This application was built by combining open-source Python libraries, financial data sources, "
+             "standard finance models, and AI-assisted coding.")
+
+    st.markdown("### 1. AI Assistance")
+    st.markdown("- **Claude (Anthropic):** used to help write and debug the Python code. The project design, "
+                "inputs, models, and all feedback and feature decisions came from our team.")
+
+    st.markdown("### 2. Course Materials")
+    st.markdown("- **AC420 notebook, \"CAPM and FF 3-Factor Stock Regressions\":** the CAPM and Fama-French "
+                "regressions follow its approach (statsmodels OLS on monthly excess returns, WRDS Fama-French factors).")
+
+    st.markdown("### 3. Open-Source Libraries & Documentation")
+    st.markdown("""
+- **Streamlit** (`streamlit`): web app framework, tabs, forms, sliders, metrics and tables. *Reference:* [Streamlit Documentation](https://docs.streamlit.io)
+- **yfinance** (`yfinance`): monthly stock prices and the 13-week T-bill yield from Yahoo Finance. *Reference:* [yfinance Documentation](https://ranaroussi.github.io/yfinance/)
+- **pandas** (`pandas`): data tables, monthly time series, and reading the WRDS CSV and S&P 1500 lists. *Reference:* [pandas Documentation](https://pandas.pydata.org/docs/)
+- **NumPy** (`numpy`): portfolio math (weighted averages, covariance, volatility). *Reference:* [NumPy Documentation](https://numpy.org/doc/)
+- **statsmodels** (`statsmodels`): OLS regressions for CAPM and Fama-French (`sm.OLS`, `sm.add_constant`). *Reference:* [statsmodels Linear Regression](https://www.statsmodels.org/stable/regression.html)
+- **SciPy** (`scipy`): the optimizer that sets portfolio weights (`scipy.optimize.minimize`, `linprog`). *Reference:* [SciPy Optimize](https://docs.scipy.org/doc/scipy/reference/optimize.html)
+- **scikit-learn** (`scikit-learn`): Ledoit-Wolf covariance estimate (`sklearn.covariance.LedoitWolf`). *Reference:* [scikit-learn LedoitWolf](https://scikit-learn.org/stable/modules/generated/sklearn.covariance.LedoitWolf.html)
+- **Plotly** (`plotly`): Sharpe gauges, pie, waterfall and bar charts. *Reference:* [Plotly Python](https://plotly.com/python/)
+- **lxml** (`lxml`): reads the S&P 500, 400 and 600 tables from Wikipedia. *Reference:* [lxml](https://lxml.de/)
+""")
+
+    st.markdown("### 4. Data Sources")
+    st.markdown("""
+- **WRDS (Wharton Research Data Services):** Fama-French Factors, Monthly Frequency (Mkt-RF, SMB, HML, RF), used to train the models.
+- **Yahoo Finance** (via yfinance): monthly adjusted stock prices and the 13-week T-bill yield (^IRX).
+- **Wikipedia, lists of [S&P 500](https://en.wikipedia.org/wiki/List_of_S%26P_500_companies), [S&P 400](https://en.wikipedia.org/wiki/List_of_S%26P_400_companies) and [S&P 600](https://en.wikipedia.org/wiki/List_of_S%26P_600_companies) companies:** current index members and sectors (together, the S&P 1500). Backup: [datasets/s-and-p-500-companies](https://github.com/datasets/s-and-p-500-companies) on GitHub.
+- **[Kenneth R. French Data Library](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html):** backup source for the Fama-French factors, used only if the WRDS file is missing.
+""")
+
+    st.markdown("### 5. Mathematical & Financial References")
+    st.markdown("""
+- **CAPM:** Sharpe, W. F. (1964). Capital asset prices: A theory of market equilibrium under conditions of risk. *Journal of Finance*, 19(3), 425–442.
+- **Fama-French 3-factor model:** Fama, E. F., & French, K. R. (1993). Common risk factors in the returns on stocks and bonds. *Journal of Financial Economics*, 33(1), 3–56.
+- **Portfolio risk and optimization:** Markowitz, H. (1952). Portfolio selection. *Journal of Finance*, 7(1), 77–91.
+- **Sharpe ratio:** Sharpe, W. F. (1966). Mutual fund performance. *Journal of Business*, 39(1), 119–138.
+- **Mixing a risky portfolio with a risk-free asset:** Tobin, J. (1958). Liquidity preference as behavior towards risk. *Review of Economic Studies*, 25(2), 65–86.
+- **Covariance shrinkage:** Ledoit, O., & Wolf, M. (2004). A well-conditioned estimator for large-dimensional covariance matrices. *Journal of Multivariate Analysis*, 88(2), 365–411.
+- **25% one-company cap:** diversification test for regulated investment companies, U.S. Internal Revenue Code §851(b)(3).
+""")
+
+
+# =============================================================================
+# 14. APP LAYOUT
 # =============================================================================
 # "centered" keeps everything in one readable column on a laptop, and Streamlit stacks
 # columns automatically on a phone.
@@ -1599,17 +1773,25 @@ st.title("Automated Financial Advisor")
 _ff_source = load_fama_french()[1] or ""
 st.caption("AC420 Project · Lydia Pelton & Sydney Pitts · Data: "
            + ("WRDS (Fama-French factors)" if _ff_source.startswith("WRDS") else "Kenneth French Data Library")
-           + " · Yahoo Finance · S&P 500 list")
+           + " · Yahoo Finance · S&P 1500 lists")
 
-# Load the stock universe (S&P 500 + small/mid names) for every function above to use
-UNIVERSE, UNIVERSE_SOURCE = load_universe()
+# Load the stock universe (S&P 1500) for every function above to use
+UNIVERSE, UNIVERSE_SOURCE, UNIVERSE_DESC = load_universe()
 if UNIVERSE_SOURCE.startswith("built-in"):
-    st.warning("Couldn't download the S&P 500 list, so the app is using its smaller built-in list of stocks.")
+    st.warning("Couldn't download the S&P company lists, so the app is using its smaller built-in list of stocks.")
 
-tab_home, tab_start, tab_improve = st.tabs(["🏠 Home", "🌱 Start from scratch", "📈 Improve my portfolio"])
+tab_home, tab_start, tab_improve, tab_code, tab_credits, tab_theory = st.tabs(
+    ["🏠 Home", "🌱 Start from scratch", "📈 Improve my portfolio",
+     "💻 App Source Code", "📚 Code Sources & Attribution", "📘 Theory & Help"])
 with tab_home:
     home_page()
 with tab_start:
     beginner_tab()
 with tab_improve:
     existing_tab()
+with tab_code:
+    source_code_tab()
+with tab_credits:
+    attribution_tab()
+with tab_theory:
+    theory_tab()
