@@ -1,6 +1,6 @@
 # Automated Financial Advisor
 
-**Team:** Lydia Pelton & Sydney Pitts · Boston University, AC420 (Fall 2026)
+**Team:** Lydia Pelton & Sydney Pitts · AC420
 
 - **Live app:** https://robo-financial-advisor.streamlit.app/
 - **Model training notebook (Colab):** [Open in Colab](https://colab.research.google.com/github/lydiapelton/AC420-Project/blob/main/AC420_Model_Training.ipynb)
@@ -35,4 +35,4 @@ A robo-advisor that recommends which stocks to hold, how much of each, and how m
 | `wrds_ff_factors.csv` | WRDS Fama-French monthly factors (07/1926–09/2026) |
 | `AC420_Model_Training.ipynb` | Colab notebook showing the WRDS training step and regressions |
 
-*Class project, not investment advice. AI assistance (Claude, Anthropic) was used to help write and debug the code; see the Code Sources & Attribution tab.*
+*AI assistance (Claude, Anthropic) was used to help write and debug the code; see the Code Sources & Attribution tab.*
