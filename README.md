@@ -35,4 +35,4 @@ A robo-advisor that recommends which stocks to hold, how much of each, and how m
 | `wrds_ff_factors.csv` | WRDS Fama-French monthly factors (07/1926–09/2026) |
 | `AC420_Model_Training.ipynb` | Colab notebook showing the WRDS training step and regressions |
 
-*AI assistance (Claude, Anthropic) was used to help write and debug the code; see the Code Sources & Attribution tab.*
+*Claude (Anthropic) wrote most of the code based on our design, requirements and feedback; see the Code Sources & Attribution tab.*
