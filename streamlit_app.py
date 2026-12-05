@@ -1723,8 +1723,8 @@ def attribution_tab():
              "standard finance models, and AI-assisted coding.")
 
     st.markdown("### 1. AI Assistance")
-    st.markdown("- **Claude (Anthropic):** used to help write and debug the Python code. The project design, "
-                "inputs, models, and all feedback and feature decisions came from our team.")
+    st.markdown("- **Claude (Anthropic):** wrote most of the Python code based on our design, requirements and "
+                "feedback. We designed the app, chose the models and data, tested it, and deployed it.")
 
     st.markdown("### 2. Course Materials")
     st.markdown("- **AC420 notebook, \"CAPM and FF 3-Factor Stock Regressions\":** the CAPM and Fama-French "
