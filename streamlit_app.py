@@ -991,7 +991,7 @@ def ff_box(m, model):
 
 
 def alpha_explanation(model, window_years):
-    explain(f"**Alpha** = how much excess (or shortfall) a stock returned per year than CAPM predicted, over the "
+    explain(f"**Alpha** = how much more (or less) a stock returned per year than CAPM predicted, over the "
             f"last {window_years} years. We **show** it but **don't use it to pick stocks**: "
             "past alpha rarely repeats and may just be luck, so our forecasts assume alpha = 0.")
 
