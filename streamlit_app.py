@@ -70,7 +70,7 @@ W_BETA, W_TILT, W_SHARPE, W_TURN = 50.0, 20.0, 50.0, 1.0
 # Rule-of-thumb bands for an annual expected Sharpe ratio (our assumption, used for the gauge)
 SHARPE_BANDS = [(0.0, 0.3, "Low"), (0.3, 0.5, "Fair"), (0.5, 0.8, "Good"), (0.8, 99, "Very good")]
 
-# T-bills: beta = 0 and they earn the risk-free rate (Lecture 12). In the app they are one
+# T-bills: beta = 0 and they earn the risk-free rate. In the app they are one
 # line called "T-bills (cash)"; in real life you'd buy a T-bill ETF such as SGOV or BIL.
 CASH = "T-BILLS"
 CASH_NAME = "T-bills (cash)"
@@ -397,7 +397,7 @@ def build_model(window_years, extra_tickers=()):
     R = R[complete]
     excess = R.sub(F["RF"], axis=0)
 
-    # Same regressions as the class notebook (Lectures 12 & 13), with statsmodels OLS:
+    # Same regressions as our Colab notebook, with statsmodels OLS:
     #   CAPM:  y = Ret - Rf,  X = add_constant(mktrf)
     #   FF3:   y = Ret - Rf,  X = add_constant(mktrf, smb, hml)
     X_capm = sm.add_constant(F[["Mkt-RF"]])
@@ -411,7 +411,7 @@ def build_model(window_years, extra_tickers=()):
             "Ticker": t, "Company": company(t), "Sector": sector(t),
             "Beta": capm.params["Mkt-RF"],        # the CAPM regression slope
             # alpha = the constant: average monthly return beyond what CAPM predicts, x12 = per year.
-            # SHOWN in the app, NOT used to pick stocks (past alpha rarely repeats, Lectures 17-18)
+            # SHOWN in the app, NOT used to pick stocks (past alpha rarely repeats)
             "Alpha": capm.params["const"] * 12,
             "CAPM R2": capm.rsquared,
             "FF Mkt": ff3.params["Mkt-RF"], "FF SMB": ff3.params["SMB"], "FF HML": ff3.params["HML"],
@@ -464,7 +464,7 @@ def _arrays(tickers, model):
 def port_metrics(w, tickers, model):
     """w = stock weights as a share of the WHOLE portfolio. Whatever is left over
     (1 - sum of w) is in T-bills: beta 0, factor loadings 0, return = risk-free rate,
-    no volatility (Lecture 12: risk-free investments have beta = 0).
+    no volatility (risk-free investments have beta = 0).
     Every portfolio number is a weighted average of the holdings' numbers,
     except volatility, which uses the covariance matrix: sqrt(w' Cov w)."""
     w = np.asarray(w, dtype=float)
