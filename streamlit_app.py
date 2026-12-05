@@ -1,5 +1,5 @@
 """
-AC420 Robo-Advisor  —  Lydia Pelton & Sydney Noelle Pitts
+AC420 Robo-Advisor  —  Lydia Pelton & Sydney Pitts
 =================================================
 Run with:   streamlit run app.py
 
